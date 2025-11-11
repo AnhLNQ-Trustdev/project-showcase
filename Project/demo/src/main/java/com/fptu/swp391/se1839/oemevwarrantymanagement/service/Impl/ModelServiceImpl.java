@@ -9,7 +9,8 @@ import org.springframework.stereotype.Service;
 import com.fptu.swp391.se1839.oemevwarrantymanagement.dto.response.DetailModelResponse;
 import com.fptu.swp391.se1839.oemevwarrantymanagement.dto.response.ModelResponse;
 import com.fptu.swp391.se1839.oemevwarrantymanagement.dto.response.ModelPolicyDetailResponse;
-
+import com.fptu.swp391.se1839.oemevwarrantymanagement.dto.response.ModelResponse;
+import com.fptu.swp391.se1839.oemevwarrantymanagement.entity.ModelPolicy;
 import com.fptu.swp391.se1839.oemevwarrantymanagement.entity.Model;
 import com.fptu.swp391.se1839.oemevwarrantymanagement.entity.PartPolicy;
 import com.fptu.swp391.se1839.oemevwarrantymanagement.repository.ModelRepository;
@@ -45,6 +46,14 @@ public class ModelServiceImpl implements ModelService {
                                 .orElseThrow(() -> new NoSuchElementException(
                                                 "Model with id " + modelId + " not found"));
 
+                String activeModelPolicyName = model.getModelPolicies().stream()
+                                .filter(mp -> mp.getStatus() == ModelPolicy.Status.ACTIVE
+                                                && (mp.getExpiryDate() == null
+                                                                || !mp.getExpiryDate().isBefore(LocalDate.now())))
+                                .map(mp -> mp.getWarrantyPolicy().getName())
+                                .findFirst() // chỉ lấy một policy (trong trường hợp có nhiều, lấy cái đầu tiên)
+                                .orElse(null);
+
                 List<ModelPolicyDetailResponse> partPolicyDetails = model.getModelParts().stream()
                                 .flatMap(mp -> partPolicyRepository.findByPartId(mp.getPart().getId()).stream()
                                                 .filter(pp -> pp.getStatus() == PartPolicy.Status.ACTIVE
@@ -68,7 +77,9 @@ public class ModelServiceImpl implements ModelService {
                                                                 .build()))
                                 .collect(Collectors.toList());
 
+                // Trả về response có thêm tên ModelPolicy
                 return DetailModelResponse.builder()
+                                .modelPolicyName(activeModelPolicyName)
                                 .partPolicies(partPolicyDetails)
                                 .build();
         }

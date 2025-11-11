@@ -17,6 +17,9 @@ import com.fptu.swp391.se1839.oemevwarrantymanagement.dto.response.CreateClaimRe
 import com.fptu.swp391.se1839.oemevwarrantymanagement.dto.response.DashboardClaimSummaryResponse;
 import com.fptu.swp391.se1839.oemevwarrantymanagement.dto.response.ModelFailureResponse;
 import com.fptu.swp391.se1839.oemevwarrantymanagement.dto.response.WarrantyClaimStatusResponse;
+import com.fptu.swp391.se1839.oemevwarrantymanagement.entity.VehiclePart;
+
+import java.util.List;
 
 public interface WarrantyClaimService {
 
@@ -32,7 +35,7 @@ public interface WarrantyClaimService {
 
     WarrantyClaimStatusResponse handleChangeStatus(long claimId, WarrantyClaimStatusRequest request, long userId);
 
-    ClaimDetailResponse handleGetClaimDetail(long claimId, Long userId) throws IOException;
+    ClaimDetailResponse handleGetClaimDetail(long claimId, Long userId) throws Exception;
 
     ClaimSummaryResponse calculateRepeatClaimsRateWithComparison(Long serviceCenterId);
 

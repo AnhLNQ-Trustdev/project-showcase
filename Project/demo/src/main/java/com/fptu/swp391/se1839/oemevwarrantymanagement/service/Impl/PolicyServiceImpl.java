@@ -7,7 +7,6 @@ import java.util.NoSuchElementException;
 import org.springframework.stereotype.Service;
 
 import com.fptu.swp391.se1839.oemevwarrantymanagement.dto.request.CreatePolicyRequest;
-import com.fptu.swp391.se1839.oemevwarrantymanagement.dto.request.TogglePolicyStatusRequest;
 import com.fptu.swp391.se1839.oemevwarrantymanagement.dto.request.UpdatePolicyRequest;
 import com.fptu.swp391.se1839.oemevwarrantymanagement.dto.response.CreatePolicyResponse;
 import com.fptu.swp391.se1839.oemevwarrantymanagement.dto.response.DeletePolicyResponse;
@@ -47,7 +46,7 @@ public class PolicyServiceImpl implements PolicyService {
                                                 .mileageLimit(policy.getMileageLimit())
                                                 .code(policy.getCode())
                                                 .policyType(PolicyResponse.PolicyType.valueOf(policy.getType().name()))
-						.status(PolicyResponse.Status.valueOf(policy.getStatus().name()))
+                                                .status(PolicyResponse.Status.valueOf(policy.getStatus().name()))
                                                 .build())
                                 .toList();
 

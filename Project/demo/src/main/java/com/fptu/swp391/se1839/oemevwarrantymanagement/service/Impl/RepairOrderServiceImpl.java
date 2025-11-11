@@ -19,12 +19,14 @@ import java.util.Base64;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
 import java.util.NoSuchElementException;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.stream.Collectors;
 
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.dao.DataAccessException;
@@ -32,6 +34,8 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.web.multipart.MultipartFile;
 
+import com.cloudinary.Cloudinary;
+import com.cloudinary.utils.ObjectUtils;
 import com.fptu.swp391.se1839.oemevwarrantymanagement.dto.request.ChooseTechnicalRequest;
 import com.fptu.swp391.se1839.oemevwarrantymanagement.dto.request.EmailDetailsRequest;
 import com.fptu.swp391.se1839.oemevwarrantymanagement.dto.request.FilterRequest;
@@ -73,6 +77,7 @@ import com.fptu.swp391.se1839.oemevwarrantymanagement.repository.ServiceCenterRe
 import com.fptu.swp391.se1839.oemevwarrantymanagement.repository.UserRepository;
 import com.fptu.swp391.se1839.oemevwarrantymanagement.repository.VehicleRepository;
 import com.fptu.swp391.se1839.oemevwarrantymanagement.repository.WarrantyClaimRepository;
+import com.fptu.swp391.se1839.oemevwarrantymanagement.service.CloudinaryService;
 import com.fptu.swp391.se1839.oemevwarrantymanagement.service.EmailService;
 import com.fptu.swp391.se1839.oemevwarrantymanagement.service.RepairOrderService;
 
@@ -101,14 +106,43 @@ public class RepairOrderServiceImpl implements RepairOrderService {
         final EmailService emailService;
         final ApplicationEventPublisher applicationEventPublisher;
         final RepairOrderVerificationRepository repairOrderVerificationRepository;
-
-        @Value("${attachment.base-path}")
-        String attachmentBasePath;
+        final CloudinaryService cloudinaryService;
+        final Cloudinary cloudinary;
 
         Vehicle getVehicleByVin(String vin) {
                 Vehicle vehicle = this.vehicleRepository.findByVin(vin)
                                 .orElseThrow(() -> new NoSuchElementException("Vehicle not found with vin " + vin));
                 return vehicle;
+        }
+
+        @Override
+        public void startRepairOrder(Long repairOrderId) {
+                RepairOrder ro = repairOrderRepository.findById(repairOrderId)
+                                .orElseThrow(() -> new NoSuchElementException("Repair order not found"));
+
+                // If already started, no-op
+                if (ro.getStartDate() != null) {
+                        return;
+                }
+
+                // Set start date and status
+                ro.setStartDate(LocalDateTime.now());
+                ro.setStatus(RepairOrder.OrderStatus.IN_PROGRESS);
+
+                // If there are steps, set first waiting step to PENDING
+                if (ro.getSteps() != null && !ro.getSteps().isEmpty()) {
+                        ro.getSteps().stream()
+                                        .sorted((a, b) -> a.getId().compareTo(b.getId()))
+                                        .findFirst()
+                                        .ifPresent(step -> {
+                                                if (step.getStatus() == RepairStep.StepStatus.WAITING) {
+                                                        step.setStatus(RepairStep.StepStatus.PENDING);
+                                                }
+                                        });
+                }
+
+                repairOrderRepository.save(ro);
+                applicationEventPublisher.publishEvent(new EntityUpdatedEvent<>(this, ro));
         }
 
         WarrantyClaim getWarrantyClaimId(long id) {
@@ -529,13 +563,6 @@ public class RepairOrderServiceImpl implements RepairOrderService {
                 repairOrder.setTechnical(technical);
                 repairOrder.setStatus(RepairOrder.OrderStatus.PENDING);
 
-                repairOrder.getSteps().forEach(step -> {
-                        step.setAssignedTechnician(technical.getName());
-                        if (step.getStatus() == RepairStep.StepStatus.WAITING) {
-                                step.setStatus(RepairStep.StepStatus.PENDING);
-                        }
-                });
-
                 // Lưu RepairOrder
                 repairOrderRepository.save(repairOrder);
                 applicationEventPublisher.publishEvent(new EntityUpdatedEvent<>(this, repairOrder));
@@ -610,22 +637,8 @@ public class RepairOrderServiceImpl implements RepairOrderService {
                                 .build();
         }
 
-        public OrderDetailResponse handleGetDetailOrder(long serviceCenterId, long orderId) throws IOException {
-                List<DecodeImageReponse> attachments = new ArrayList<>();
-                String uploadDir = attachmentBasePath + "/repair_orders/" + orderId;
-                File dir = new File(uploadDir);
-                if (dir.exists() && dir.isDirectory()) {
-                        for (File file : Objects.requireNonNull(dir.listFiles())) {
-                                byte[] data = Files.readAllBytes(file.toPath());
-                                String base64 = Base64.getEncoder().encodeToString(data);
-                                String imageDataUrl = "data:" + Files.probeContentType(file.toPath()) + ";base64,"
-                                                + base64;
-                                attachments.add(DecodeImageReponse.builder()
-                                                .image(imageDataUrl)
-                                                .claimAttachmentId(-1L)
-                                                .build());
-                        }
-                }
+        public OrderDetailResponse handleGetDetailOrder(long serviceCenterId, long orderId) throws Exception {
+                List<DecodeImageReponse> attachments = getRepairOrderAttachmentsFromCloudinary(orderId);
 
                 Optional<RepairOrderVerification> verifyOpt = repairOrderVerificationRepository
                                 .findByRepairOrderId(orderId);
@@ -647,6 +660,26 @@ public class RepairOrderServiceImpl implements RepairOrderService {
                                                                 .orElse(null)
                                                 : null)
                                 .build();
+        }
+
+        private List<DecodeImageReponse> getRepairOrderAttachmentsFromCloudinary(long orderId) throws Exception {
+                Map<String, Object> result = cloudinary.api().resources(ObjectUtils.asMap(
+                                "type", "upload",
+                                "prefix", "repair_orders/" + orderId,
+                                "max_results", 50));
+
+                List<Map<String, Object>> resources = (List<Map<String, Object>>) result.get("resources");
+
+                if (resources == null || resources.isEmpty()) {
+                        return Collections.emptyList();
+                }
+
+                return resources.stream()
+                                .map(r -> DecodeImageReponse.builder()
+                                                .image((String) r.get("secure_url")) // URL trực tiếp từ Cloudinary
+                                                .claimAttachmentId(-1L)
+                                                .build())
+                                .collect(Collectors.toList());
         }
 
         private void createExpensesIfOrderCompleted(RepairOrder order) {
@@ -950,7 +983,7 @@ public class RepairOrderServiceImpl implements RepairOrderService {
                 verification.setCreatedAt(LocalDateTime.now());
                 verification.setCreatedBy(userId);
 
-                List<String> attachmentPaths = saveVerificationAttachmentsToDocker(ro.getId(), attachments);
+                List<String> attachmentPaths = saveVerificationAttachmentsToCloudinary(ro.getId(), attachments);
 
                 repairOrderVerificationRepository.save(verification);
 
@@ -978,36 +1011,20 @@ public class RepairOrderServiceImpl implements RepairOrderService {
                 return response;
         }
 
-        private List<String> saveVerificationAttachmentsToDocker(Long repairOrderId, MultipartFile[] attachments)
+        private List<String> saveVerificationAttachmentsToCloudinary(Long repairOrderId, MultipartFile[] attachments)
                         throws IOException {
-                List<String> attachmentBase64 = new ArrayList<>();
                 if (attachments == null || attachments.length == 0)
-                        return attachmentBase64;
+                        return Collections.emptyList();
 
-                Path uploadDir = Paths.get(attachmentBasePath, "repair_orders", String.valueOf(repairOrderId));
-                Files.createDirectories(uploadDir);
+                // Cloudinary sẽ tự tạo folder "repair_orders/{id}"
+                String folderName = "repair_orders/" + repairOrderId;
 
-                for (MultipartFile file : attachments) {
-                        if (file == null || file.isEmpty())
-                                continue;
+                List<String> urls = cloudinaryService.uploadMultiple(attachments, folderName);
 
-                        byte[] bytes = file.getBytes(); // đọc 1 lần
-                        // sanitize filename
-                        String original = file.getOriginalFilename() == null ? "file"
-                                        : Paths.get(file.getOriginalFilename()).getFileName().toString();
-                        String filename = System.currentTimeMillis() + "_" + UUID.randomUUID() + "_" + original;
-                        Path filePath = uploadDir.resolve(filename);
-                        Files.write(filePath, bytes);
+                System.out.println(">>> Uploaded to Cloudinary:");
+                urls.forEach(System.out::println);
 
-                        // chuyển sang base64 (dùng bytes đã đọc)
-                        String base64 = Base64.getEncoder().encodeToString(bytes);
-                        String base64WithPrefix = "data:"
-                                        + Optional.ofNullable(file.getContentType()).orElse("application/octet-stream")
-                                        + ";base64," + base64;
-                        attachmentBase64.add(base64WithPrefix);
-                }
-
-                return attachmentBase64;
+                return urls;
         }
 
         void sendRepairOrderCompletedEmail(String ownerName, String ownerEmail, RepairOrder repairOrder) {
@@ -1071,8 +1088,6 @@ public class RepairOrderServiceImpl implements RepairOrderService {
                                                         .status(order.getStatus().toString())
                                                         .startDate(order.getStartDate())
                                                         .endDate(order.getEndDate())
-                                                        .supervisorApproved(Boolean.TRUE
-                                                                        .equals(order.getSupervisorApproved()))
                                                         .claimDescription(claim != null ? claim.getDescription() : null)
                                                         .claimMileage(claim != null ? claim.getMileage() : 0)
                                                         .details(detailResponses)

@@ -71,7 +71,7 @@ public class RepairOrderController {
         @GetMapping("/repair-orders/{id}")
         public ResponseEntity<ApiResponse<OrderDetailResponse>> getRepairOrderDetail(
                         @AuthenticationPrincipal Jwt jwt,
-                        @PathVariable("id") long orderId) throws IOException {
+                        @PathVariable("id") long orderId) throws Exception {
                 Object scClaim = jwt.getClaim("serviceCenterId");
                 Long serviceCenterId = (scClaim != null) ? Long.parseLong(scClaim.toString()) : 0L;
 

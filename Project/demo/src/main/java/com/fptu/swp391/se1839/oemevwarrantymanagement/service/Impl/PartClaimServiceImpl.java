@@ -22,6 +22,7 @@ import com.fptu.swp391.se1839.oemevwarrantymanagement.entity.PartInventory;
 import com.fptu.swp391.se1839.oemevwarrantymanagement.entity.PartPolicy;
 import com.fptu.swp391.se1839.oemevwarrantymanagement.entity.PartPriceHistory;
 import com.fptu.swp391.se1839.oemevwarrantymanagement.entity.RepairDetail;
+import com.fptu.swp391.se1839.oemevwarrantymanagement.entity.RepairManual;
 import com.fptu.swp391.se1839.oemevwarrantymanagement.entity.RepairOrder;
 import com.fptu.swp391.se1839.oemevwarrantymanagement.entity.RepairStep;
 import com.fptu.swp391.se1839.oemevwarrantymanagement.entity.User;
@@ -31,6 +32,7 @@ import com.fptu.swp391.se1839.oemevwarrantymanagement.event.EntityUpdatedEvent;
 import com.fptu.swp391.se1839.oemevwarrantymanagement.repository.PartClaimRepository;
 import com.fptu.swp391.se1839.oemevwarrantymanagement.repository.PartInventoryRepository;
 import com.fptu.swp391.se1839.oemevwarrantymanagement.repository.RepairDetailRepository;
+import com.fptu.swp391.se1839.oemevwarrantymanagement.repository.RepairManualRepository;
 import com.fptu.swp391.se1839.oemevwarrantymanagement.repository.RepairOrderRepository;
 import com.fptu.swp391.se1839.oemevwarrantymanagement.repository.RepairStepRepository;
 import com.fptu.swp391.se1839.oemevwarrantymanagement.repository.UserRepository;
@@ -56,6 +58,7 @@ public class PartClaimServiceImpl implements PartClaimService {
     final ApplicationEventPublisher eventPublisher;
     final UserRepository userRepository;
     final PartInventoryRepository partInventoryRepository;
+    final RepairManualRepository repairManualRepository;
 
     public List<claimsByCategoryResponse> calculateClaimsByCategory(Long serviceCenterId) {
         boolean hasSpecificCenter = serviceCenterId != null && serviceCenterId > 0;
@@ -185,7 +188,8 @@ public class PartClaimServiceImpl implements PartClaimService {
         return responses;
     }
 
-    public String handleChangeStatusPartClaim(ChangeStatusPartClaimRequest request, long claimId, long partClaimId,
+    @Transactional
+    public String handleChangeStatusPartClaim(ChangeStatusPartClaimRequest request, long partClaimId,
             long userId) {
         User user = userRepository.findById(userId)
                 .orElseThrow(() -> new NoSuchElementException("User not found"));
@@ -198,7 +202,7 @@ public class PartClaimServiceImpl implements PartClaimService {
                 return "Invalid request: status is missing.";
             }
 
-            // 1️⃣ Find PartClaim by ID
+            // 1️⃣ Find PartClaim
             PartClaim partClaim = partClaimRepository.findById(partClaimId)
                     .orElseThrow(() -> new NoSuchElementException("PartClaim not found with ID: " + partClaimId));
 
@@ -206,83 +210,100 @@ public class PartClaimServiceImpl implements PartClaimService {
             PartClaim.ClaimStatus newStatus = PartClaim.ClaimStatus.valueOf(request.getStatus().toUpperCase());
             partClaim.setStatus(newStatus);
             partClaimRepository.save(partClaim);
-
             eventPublisher.publishEvent(new EntityUpdatedEvent<>(this, partClaim));
 
-            if (newStatus == PartClaim.ClaimStatus.REJECTED) {
-                WarrantyClaim claim = partClaim.getWarrantyClaim();
-                RepairOrder ro = claim.getRepairOrder();
-                if (ro != null) {
-                    Long partId = partClaim.getPart().getId();
-                    String partName = partClaim.getPart().getName();
+            // 3️⃣ Get WarrantyClaim & RepairOrder
+            WarrantyClaim claim = partClaim.getWarrantyClaim();
+            RepairOrder repairOrder = claim.getRepairOrder();
 
-                    // 🔹 Update RepairDetail
-                    List<RepairDetail> details = repairDetailRepository
-                            .findByRepairOrderIdAndPartId(ro.getId(), partId);
-                    for (RepairDetail rd : details) {
-                        rd.setStatus(RepairDetail.DetailStatus.REJECTED);
+            // 4️⃣ Handle REJECTED PartClaim
+            if (newStatus == PartClaim.ClaimStatus.REJECTED && repairOrder != null) {
+                String partName = partClaim.getPart().getName();
+
+                // Update related steps
+                List<RepairStep> relatedSteps = repairOrder.getSteps().stream()
+                        .filter(step -> step.getTitle().toLowerCase().contains(partName.toLowerCase()))
+                        .collect(Collectors.toList());
+                relatedSteps.forEach(step -> step.setStatus(RepairStep.StepStatus.REJECTED));
+                repairStepRepository.saveAll(relatedSteps);
+
+                // Update related details
+                List<RepairDetail> relatedDetails = repairDetailRepository.findByRepairOrderId(repairOrder.getId())
+                        .stream()
+                        .filter(d -> d.getPart().getId().equals(partClaim.getPart().getId()))
+                        .collect(Collectors.toList());
+                relatedDetails.forEach(d -> d.setStatus(RepairDetail.DetailStatus.REJECTED));
+                repairDetailRepository.saveAll(relatedDetails);
+            }
+
+            // 5️⃣ Handle APPROVED PartClaim
+            List<PartClaim> allPartClaims = partClaimRepository.findByWarrantyClaimId(claim.getId());
+            boolean anyApproved = allPartClaims.stream()
+                    .anyMatch(pc -> pc.getStatus() == PartClaim.ClaimStatus.APPROVED);
+
+            if (anyApproved) {
+                claim.setStatus(WarrantyClaim.ClaimStatus.APPROVED);
+                warrantyClaimRepository.save(claim);
+                eventPublisher.publishEvent(new EntityUpdatedEvent<>(this, claim));
+
+                if (user.getRole() == User.Role.EVM_STAFF || user.getRole() == User.Role.ADMIN) {
+                    if (repairOrder == null) {
+                        repairOrder = new RepairOrder();
+                        repairOrder.setWarrantyClaim(claim);
+                        repairOrderRepository.save(repairOrder);
+                        claim.setRepairOrder(repairOrder);
+                        warrantyClaimRepository.save(claim);
                     }
-                    repairDetailRepository.saveAll(details);
 
-                    // 🔹 Update RepairStep liên quan đến part
-                    List<RepairStep> relatedSteps = ro.getSteps().stream()
-                            .filter(step -> step.getTitle().toLowerCase().contains(partName.toLowerCase()))
-                            .collect(Collectors.toList());
-
-                    for (RepairStep step : relatedSteps) {
-                        step.setStatus(RepairStep.StepStatus.REJECTED);
+                    // ✅ Tạo Inspection step nếu chưa tồn tại
+                    boolean inspectionExists = repairStepRepository
+                            .existsByRepairOrderIdAndTitle(repairOrder.getId(), "Inspection");
+                    if (!inspectionExists) {
+                        RepairStep inspectionStep = RepairStep.builder()
+                                .title("Inspection")
+                                .estimatedHours(suggestHours("Inspection"))
+                                .status(RepairStep.StepStatus.PENDING)
+                                .repairOrder(repairOrder)
+                                .build();
+                        repairStepRepository.save(inspectionStep);
                     }
-                    repairStepRepository.saveAll(relatedSteps);
-                }
 
-                // 🔹 Kiểm tra nếu toàn bộ PartClaim của claim đều bị từ chối
-                Long warrantyClaimId = claim.getId();
-                List<PartClaim> allPartClaims = partClaimRepository.findByWarrantyClaimId(warrantyClaimId);
-
-                boolean allRejected = allPartClaims.stream()
-                        .allMatch(pc -> pc.getStatus() == PartClaim.ClaimStatus.REJECTED);
-
-                if (allRejected) {
-                    // 🔸 Cập nhật claim
-                    claim.setStatus(WarrantyClaim.ClaimStatus.REJECTED);
-                    warrantyClaimRepository.save(claim);
-                    eventPublisher.publishEvent(new EntityUpdatedEvent<>(this, claim));
-
-                    // 🔸 Cập nhật luôn repair order
-                    if (ro != null) {
-                        ro.setStatus(RepairOrder.OrderStatus.CANCELLED);
-                        repairOrderRepository.save(ro);
-                        eventPublisher.publishEvent(new EntityUpdatedEvent<>(this, ro));
-
-                        // Optionally: reject tất cả detail/step còn lại
-                        ro.getRepairDetails().forEach(rd -> rd.setStatus(RepairDetail.DetailStatus.REJECTED));
-                        repairDetailRepository.saveAll(ro.getRepairDetails());
-                        eventPublisher.publishEvent(new EntityUpdatedEvent<>(this, ro.getRepairDetails()));
-
-                        ro.getSteps().forEach(step -> step.setStatus(RepairStep.StepStatus.CANCELLED));
-                        repairStepRepository.saveAll(ro.getSteps());
-                        eventPublisher.publishEvent(new EntityUpdatedEvent<>(this, ro.getSteps()));
-
+                    // Tạo RepairDetail cho các PartClaim APPROVED (nếu chưa tồn tại)
+                    for (PartClaim pc : allPartClaims) {
+                        if (pc.getStatus() == PartClaim.ClaimStatus.APPROVED) {
+                            long quantity = pc.getQuantity();
+                            for (long i = 0; i < quantity; i++) {
+                                boolean exists = repairDetailRepository.existsByRepairOrderIdAndPartId(
+                                        repairOrder.getId(), pc.getPart().getId());
+                                if (!exists) {
+                                    RepairDetail detail = RepairDetail.builder()
+                                            .part(pc.getPart())
+                                            .description(pc.getPart().getName())
+                                            .repairOrder(repairOrder)
+                                            .build();
+                                    repairDetailRepository.save(detail);
+                                }
+                            }
+                        }
                     }
                 }
             }
 
-            // 3️⃣ Get current part
+            // 6️⃣ Get active warranty policy
             Part part = partClaim.getPart();
             LocalDate today = LocalDate.now();
 
-            // 4️⃣ Find active & valid policy
             PartPolicy activePolicy = part.getPartPolicies().stream()
                     .filter(p -> p.getStatus() == PartPolicy.Status.ACTIVE)
-                    .filter(p -> (p.getStartDate() == null || !p.getStartDate().isAfter(today)))
-                    .filter(p -> (p.getEndDate() == null || !p.getEndDate().isBefore(today)))
+                    .filter(p -> p.getStartDate() == null || !p.getStartDate().isAfter(today))
+                    .filter(p -> p.getEndDate() == null || !p.getEndDate().isBefore(today))
                     .sorted((a, b) -> b.getEndDate().compareTo(a.getEndDate()))
                     .findFirst()
                     .orElse(null);
 
-            WarrantyPolicy warranty = (activePolicy != null) ? activePolicy.getWarrantyPolicy() : null;
+            WarrantyPolicy warranty = activePolicy != null ? activePolicy.getWarrantyPolicy() : null;
 
-            // 5️⃣ Return message
+            // ✅ Return result
             return String.format(
                     "✅ Part claim status updated successfully!\n" +
                             "Part: %s\n" +
@@ -293,12 +314,33 @@ public class PartClaimServiceImpl implements PartClaimService {
                     part.getName(),
                     partClaim.getStatus().name(),
                     warranty != null ? warranty.getName() : "No active warranty policy found",
-                    claimId,
+                    claim.getId(),
                     partClaimId);
 
         } catch (Exception e) {
             return "❌ Failed to update part claim status: " + e.getMessage();
         }
+    }
+
+    private double suggestHours(String title) {
+        List<RepairStep> steps = repairStepRepository.findByTitleIgnoreCaseAndStatus(
+                title, RepairStep.StepStatus.COMPLETED);
+
+        if (steps.isEmpty()) {
+            // Nếu chưa có dữ liệu thực tế, gán mặc định 0.5h
+            return 0.5;
+        }
+
+        double total = steps.stream()
+                .filter(s -> s.getActualHours() != null)
+                .mapToDouble(RepairStep::getActualHours)
+                .sum();
+
+        long count = steps.stream()
+                .filter(s -> s.getActualHours() != null)
+                .count();
+
+        return (count > 0) ? total / count : 0.5;
     }
 
     @Transactional
@@ -309,7 +351,7 @@ public class PartClaimServiceImpl implements PartClaimService {
 
         List<PartClaim> partClaims = partClaimRepository.findByWarrantyClaimId(claimId);
 
-        // ✅ Map theo Part ID (chứ không phải PartClaim ID)
+        // Map theo Part ID (chứ không phải PartClaim ID)
         Map<Long, PartClaimRequest> updateMap = updates.stream()
                 .collect(Collectors.toMap(PartClaimRequest::getId, Function.identity()));
 
@@ -333,13 +375,29 @@ public class PartClaimServiceImpl implements PartClaimService {
             long stockQty = pi.getQuantity();
             long requestQty = update.getQuantity();
 
+            // Lấy recommendedQuantity từ RepairManual
+            RepairManual rm = repairManualRepository
+                    .findFirstByPartIdAndModel(partId, pc.getWarrantyClaim().getVehicle().getModel().getName())
+                    .orElse(null);
+
+            long recommendedQuantity = rm != null ? rm.getMinQuantity() : 0;
+
+            // Kiểm tra stock trước
             if (stockQty <= 0) {
                 return "Part with ID " + partId + " is out of stock. Please add more to the inventory.";
             }
 
+            // Kiểm tra không vượt quá stock
             if (requestQty > stockQty) {
                 return "Part with ID " + partId
                         + " exceeds available stock (" + stockQty + "). Please reduce the requested quantity.";
+            }
+
+            // Kiểm tra không vượt quá recommendedQuantity
+            if (requestQty > recommendedQuantity) {
+                return "Part with ID " + partId
+                        + " exceeds recommended quantity (" + recommendedQuantity
+                        + "). Please reduce the requested quantity.";
             }
 
             pc.setQuantity(requestQty);
@@ -350,6 +408,7 @@ public class PartClaimServiceImpl implements PartClaimService {
             return "No matching parts found in this warranty claim to update.";
         }
 
+        // Lưu tất cả các PartClaim đã cập nhật
         partClaimRepository.saveAll(partClaims);
         return "Part quantities updated successfully.";
     }

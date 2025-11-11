@@ -12,7 +12,7 @@ public interface PartClaimService {
 
     List<ClaimsByComponentResponse> calculateClaimsByComponent(Long serviceCenterId);
 
-    String handleChangeStatusPartClaim(ChangeStatusPartClaimRequest request, long claimId, long partClaimId,
+    String handleChangeStatusPartClaim(ChangeStatusPartClaimRequest request, long partClaimId,
             long userId);
 
     String handleUpdatePartQuantities(long claimId, List<PartClaimRequest> updates, long userId);

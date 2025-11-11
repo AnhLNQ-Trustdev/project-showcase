@@ -15,6 +15,7 @@ import java.time.temporal.TemporalAdjusters;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Base64;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -23,20 +24,20 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.NoSuchElementException;
-import java.util.Objects;
-import java.util.Optional;
 import java.util.Set;
-import java.util.UUID;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.ApplicationEventPublisher;
-import org.springframework.data.jpa.repository.Query;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.web.multipart.MultipartFile;
 
+import com.cloudinary.Cloudinary;
+import org.springframework.beans.factory.annotation.Autowired;
+
+import com.cloudinary.utils.ObjectUtils;
 import com.fptu.swp391.se1839.oemevwarrantymanagement.dto.request.CreateClaimRequest;
 import com.fptu.swp391.se1839.oemevwarrantymanagement.dto.request.FilterRequest;
 import com.fptu.swp391.se1839.oemevwarrantymanagement.dto.request.PartClaimRequest;
@@ -128,6 +129,8 @@ public class WarrantyClaimServiceImpl implements WarrantyClaimService {
         final VehiclePartRepository vehiclePartRepository;
         final RepairManualRepository repairManualRepository;
         final SimpMessagingTemplate messagingTemplate;
+        final CloudinaryServiceImpl cloudinaryService;
+        final Cloudinary cloudinary;
 
         @PersistenceContext
         private EntityManager entityManager;
@@ -426,44 +429,20 @@ public class WarrantyClaimServiceImpl implements WarrantyClaimService {
                 return partClaims;
         }
 
-        @Value("${attachment.base-path}")
-        String attachmentBasePath;
-
-        private List<String> saveAttachmentsToDocker(WarrantyClaim wc, MultipartFile[] attachments) throws IOException {
-                List<String> attachmentBase64 = new ArrayList<>();
+        private List<String> saveAttachmentsToCloudinary(WarrantyClaim wc, MultipartFile[] attachments)
+                        throws IOException {
                 if (attachments == null || attachments.length == 0)
-                        return attachmentBase64;
+                        return Collections.emptyList();
 
-                Path uploadDir = Paths.get(attachmentBasePath, "claims", String.valueOf(wc.getId()));
-                Files.createDirectories(uploadDir);
+                // folder sẽ tự động tạo trong Cloudinary, ví dụ "claims/123"
+                String folderName = "claims/" + wc.getId();
 
-                for (MultipartFile file : attachments) {
-                        if (file == null || file.isEmpty())
-                                continue;
+                List<String> urls = cloudinaryService.uploadMultiple(attachments, folderName);
 
-                        byte[] bytes = file.getBytes(); // đọc 1 lần
-                        // sanitize filename
-                        String original = file.getOriginalFilename() == null ? "file"
-                                        : Paths.get(file.getOriginalFilename()).getFileName().toString();
-                        String filename = System.currentTimeMillis() + "_" + UUID.randomUUID() + "_" + original;
-                        Path filePath = uploadDir.resolve(filename);
-                        Files.write(filePath, bytes);
+                System.out.println(">>> Uploaded to Cloudinary:");
+                urls.forEach(System.out::println);
 
-                        // chuyển sang base64 (dùng bytes đã đọc)
-                        String base64 = Base64.getEncoder().encodeToString(bytes);
-                        String base64WithPrefix = "data:"
-                                        + Optional.ofNullable(file.getContentType()).orElse("application/octet-stream")
-                                        + ";base64," + base64;
-                        attachmentBase64.add(base64WithPrefix);
-                }
-                System.out.println(">>> Save Claim Attachments");
-                System.out.println("attachmentBasePath = " + attachmentBasePath);
-                System.out.println("attachments = " + Arrays.toString(attachments));
-                for (MultipartFile f : attachments) {
-                        System.out.println("file: " + f.getOriginalFilename() + " size=" + f.getSize());
-                }
-
-                return attachmentBase64;
+                return urls;
         }
 
         @Override
@@ -518,7 +497,7 @@ public class WarrantyClaimServiceImpl implements WarrantyClaimService {
                 applicationEventPublisher.publishEvent(new EntityCreatedEvent<>(this, warrantyClaim));
 
                 // Save attachments
-                List<String> attachmentPaths = saveAttachmentsToDocker(warrantyClaim, attachments);
+                List<String> attachmentPaths = saveAttachmentsToCloudinary(warrantyClaim, attachments);
 
                 // Send info via WebSocket
                 FilterClaimResponse dto = mapToFilterClaimResponse(warrantyClaim, userId);
@@ -604,76 +583,6 @@ public class WarrantyClaimServiceImpl implements WarrantyClaimService {
                 User user = userRepository.findById(userId)
                                 .orElseThrow(() -> new NoSuchElementException("User not found"));
 
-                if (user.getRole() == User.Role.EVM_STAFF || user.getRole() == User.Role.ADMIN) {
-
-                        if (wc.getStatus() == WarrantyClaim.ClaimStatus.APPROVED) {
-                                RepairOrder repairOrder = wc.getRepairOrder();
-                                if (repairOrder == null) {
-                                        repairOrder = new RepairOrder();
-                                        repairOrder.setWarrantyClaim(wc);
-                                        repairOrderRepository.save(repairOrder);
-                                        wc.setRepairOrder(repairOrder);
-                                        warrantyClaimRepository.save(wc);
-                                }
-
-                                // Tạo RepairDetail cho từng part
-                                if (wc.getPartClaims() != null) {
-                                        for (PartClaim partClaim : wc.getPartClaims()) {
-                                                Part part = partClaim.getPart();
-                                                boolean exists = !repairDetailRepository
-                                                                .findByRepairOrderIdAndPartId(repairOrder.getId(),
-                                                                                part.getId())
-                                                                .isEmpty();
-                                                if (!exists) {
-                                                        createVehiclePartAndRepairDetail(wc, part,
-                                                                        partClaim.getQuantity());
-                                                }
-                                        }
-                                }
-
-                                // Tạo các RepairStep chung nếu chưa có
-                                List<String> generalSteps = List.of(
-                                                "Inspection", // kiểm tra
-                                                "Disassembly", // tháo
-                                                "Repair/Replace Part", // sửa/chỉnh/đổi linh kiện
-                                                "Assembly", // lắp
-                                                "Testing", // thử nghiệm
-                                                "Operation Check", // kiểm tra vận hành
-                                                "Repair Completion"// hoàn tất
-                                );
-                                List<RepairStep> stepsToAdd = new ArrayList<>();
-                                for (String title : generalSteps) {
-                                        boolean exists = repairOrder.getSteps().stream()
-                                                        .anyMatch(s -> s.getTitle().equalsIgnoreCase(title));
-                                        if (!exists) {
-                                                stepsToAdd.add(RepairStep.builder()
-                                                                .title(title)
-                                                                .estimatedHours(suggestHours(title)) // bạn có thể tạo
-                                                                                                     // hàm gợi ý thời
-                                                                                                     // gian cho từng
-                                                                                                     // step
-                                                                .status(RepairStep.StepStatus.PENDING)
-                                                                .repairOrder(repairOrder)
-                                                                .build());
-                                        }
-                                }
-                                if (!stepsToAdd.isEmpty()) {
-                                        repairStepRepository.saveAll(stepsToAdd);
-                                        repairOrder.getSteps().addAll(stepsToAdd);
-                                }
-
-                        } else if (wc.getStatus() == WarrantyClaim.ClaimStatus.REJECTED) {
-                                RepairOrder ro = wc.getRepairOrder();
-                                if (ro != null) {
-                                        repairStepRepository.deleteAll(
-                                                        repairStepRepository.findByRepairOrderId(ro.getId()));
-                                        repairDetailRepository.deleteAll(
-                                                        repairDetailRepository.findByRepairOrderId(ro.getId()));
-                                        wc.setRepairOrder(null);
-                                }
-                        }
-                }
-
                 warrantyClaimRepository.save(wc);
                 messagingTemplate.convertAndSend("/topic/claims", mapToFilterClaimResponse(wc, userId));
                 applicationEventPublisher.publishEvent(new EntityCreatedEvent<>(this, wc));
@@ -686,19 +595,6 @@ public class WarrantyClaimServiceImpl implements WarrantyClaimService {
 
         }
 
-        private double suggestHours(String title) {
-                return switch (title) {
-                        case "Inspection" -> 0.3;
-                        case "Disassembly" -> 0.5;
-                        case "Repair/Replace Part" -> 1.0;
-                        case "Assembly" -> 0.5;
-                        case "Testing" -> 0.4;
-                        case "Operation Check" -> 0.4;
-                        case "Repair Completion" -> 0.2;
-                        default -> 0.3;
-                };
-        }
-
         @Transactional
         private void createVehiclePartAndRepairDetail(WarrantyClaim warrantyClaim, Part part, long quantity) {
                 RepairOrder repairOrder = warrantyClaim.getRepairOrder();
@@ -706,31 +602,37 @@ public class WarrantyClaimServiceImpl implements WarrantyClaimService {
                         return;
 
                 Vehicle vehicle = warrantyClaim.getVehicle();
-                VehiclePart vehiclePart = null;
                 if (vehicle != null) {
-                        vehiclePart = vehiclePartRepository
-                                        .findActiveRemovedPart(vehicle.getVin(), part.getId(),
-                                                        warrantyClaim.getId())
-                                        .orElse(null);
-                        if (vehiclePart != null) {
-                                vehiclePart.setWarrantyClaim(warrantyClaim);
-                                vehiclePartRepository.save(vehiclePart);
-                        }
-                }
+                        // Lấy danh sách tất cả VehiclePart đang active của part này trên xe
+                        List<VehiclePart> activeParts = vehiclePartRepository
+                                        .findActiveByVehicleVinAndPartId(vehicle.getVin(), part.getId());
 
-                boolean existsDetail = !repairDetailRepository
-                                .findByRepairOrderIdAndPartId(repairOrder.getId(), part.getId())
-                                .isEmpty();
-                if (!existsDetail) {
-                        RepairDetail repairDetail = RepairDetail.builder()
-                                        .repairOrder(repairOrder)
-                                        .part(part)
-                                        .vehiclePart(vehiclePart)
-                                        .description(part.getName())
-                                        .status(RepairDetail.DetailStatus.PENDING)
-                                        .build();
-                        repairDetailRepository.save(repairDetail);
-                        repairOrder.getRepairDetails().add(repairDetail);
+                        // Số RepairDetail cần tạo bằng với quantity trong PartClaim
+                        for (int i = 0; i < quantity; i++) {
+                                // Nếu còn VehiclePart chưa được gắn với claim nào -> gắn vào claim này
+                                VehiclePart vehiclePart = activeParts.stream()
+                                                .filter(vp -> vp.getWarrantyClaim() == null)
+                                                .findFirst()
+                                                .orElse(null);
+
+                                if (vehiclePart != null) {
+                                        vehiclePart.setWarrantyClaim(warrantyClaim);
+                                        vehiclePartRepository.save(vehiclePart);
+                                }
+
+                                // Tạo RepairDetail mới cho mỗi part cần sửa
+                                RepairDetail repairDetail = RepairDetail.builder()
+                                                .repairOrder(repairOrder)
+                                                .part(part)
+                                                .vehiclePart(vehiclePart) // Có thể null nếu không tìm thấy VehiclePart
+                                                .description(part.getName() + (vehiclePart != null
+                                                                ? " (Serial: " + vehiclePart.getOldSerialNumber() + ")"
+                                                                : ""))
+                                                .status(RepairDetail.DetailStatus.PENDING)
+                                                .build();
+                                repairDetailRepository.save(repairDetail);
+                                repairOrder.getRepairDetails().add(repairDetail);
+                        }
                 }
         }
 
@@ -759,7 +661,7 @@ public class WarrantyClaimServiceImpl implements WarrantyClaimService {
 
         // ================= Claim Detail =================
         @Override
-        public ClaimDetailResponse handleGetClaimDetail(long claimId, Long userId) throws IOException {
+        public ClaimDetailResponse handleGetClaimDetail(long claimId, Long userId) throws Exception {
                 User user = userRepository.findById(userId)
                                 .orElseThrow(() -> new NoSuchElementException("User not found"));
                 WarrantyClaim wc = warrantyClaimRepository.findById(claimId)
@@ -767,22 +669,7 @@ public class WarrantyClaimServiceImpl implements WarrantyClaimService {
 
                 FilterClaimResponse fcr = handleFilterClaim(wc, userId);
 
-                // 🔹 Lấy danh sách hình ảnh đính kèm
-                List<DecodeImageReponse> attachments = new ArrayList<>();
-                String uploadDir = attachmentBasePath + "/claims/" + wc.getId();
-                File dir = new File(uploadDir);
-                if (dir.exists() && dir.isDirectory()) {
-                        for (File file : Objects.requireNonNull(dir.listFiles())) {
-                                byte[] data = Files.readAllBytes(file.toPath());
-                                String base64 = Base64.getEncoder().encodeToString(data);
-                                String imageDataUrl = "data:" + Files.probeContentType(file.toPath()) + ";base64,"
-                                                + base64;
-                                attachments.add(DecodeImageReponse.builder()
-                                                .image(imageDataUrl)
-                                                .claimAttachmentId(-1L)
-                                                .build());
-                        }
-                }
+                List<DecodeImageReponse> attachments = getClaimAttachmentsFromCloudinary(wc.getId());
 
                 // 🔹 Chuẩn bị builder cho response
                 ClaimDetailResponse.ClaimDetailResponseBuilder responseBuilder = ClaimDetailResponse.builder()
@@ -858,6 +745,21 @@ public class WarrantyClaimServiceImpl implements WarrantyClaimService {
                 }
 
                 return responseBuilder.build();
+        }
+
+        private List<DecodeImageReponse> getClaimAttachmentsFromCloudinary(long claimId) throws Exception {
+                Map result = cloudinary.api().resources(ObjectUtils.asMap(
+                                "type", "upload",
+                                "prefix", "claims/" + claimId,
+                                "max_results", 20));
+                List<Map<String, Object>> resources = (List<Map<String, Object>>) result.get("resources");
+
+                return resources.stream()
+                                .map(r -> DecodeImageReponse.builder()
+                                                .image((String) r.get("secure_url"))
+                                                .claimAttachmentId(-1L)
+                                                .build())
+                                .collect(Collectors.toList());
         }
 
         private List<GetPartClaimResponse> handleGetPartClaim(Long claimId, long userId) {

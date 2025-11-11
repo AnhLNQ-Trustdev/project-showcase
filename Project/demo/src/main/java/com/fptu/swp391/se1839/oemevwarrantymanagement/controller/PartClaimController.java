@@ -48,11 +48,11 @@ public class PartClaimController {
         }
 
         @PutMapping("/claimId/part-claims/{partClaimId}/status")
-        public ResponseEntity<ApiResponse<String>> changeStatusPartClaim(@PathVariable("id") long claimId,
+        public ResponseEntity<ApiResponse<String>> changeStatusPartClaim(
                         @RequestBody ChangeStatusPartClaimRequest request,
                         @PathVariable("partClaimId") long partClaimId, @AuthenticationPrincipal Jwt jwt) {
                 Long userId = Long.parseLong(jwt.getClaim("userId").toString());
-                String partClaim = this.partClaimService.handleChangeStatusPartClaim(request, claimId, partClaimId,
+                String partClaim = this.partClaimService.handleChangeStatusPartClaim(request, partClaimId,
                                 userId);
                 var result = ApiResponse.<String>builder()
                                 .status(HttpStatus.OK.toString())

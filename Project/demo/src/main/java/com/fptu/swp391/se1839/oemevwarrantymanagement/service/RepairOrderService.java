@@ -24,7 +24,7 @@ public interface RepairOrderService {
 
         ChooseTechnicalResponse handleChooseTechnical(long repairOrderId, ChooseTechnicalRequest request);
 
-        OrderDetailResponse handleGetDetailOrder(long serviceCenterId, long orderId) throws IOException;
+        OrderDetailResponse handleGetDetailOrder(long serviceCenterId, long orderId) throws Exception;
 
         int handleCalculateResponseScore(Long serviceCenterId);
 
@@ -46,4 +46,7 @@ public interface RepairOrderService {
                         long userId, MultipartFile[] attachments) throws IOException;
 
         List<RepairHistoryResponse> getRecentRepairHistoryByVin(String vin);
+
+        // Start a repair order (set start date and mark as IN_PROGRESS)
+        void startRepairOrder(Long repairOrderId);
 }

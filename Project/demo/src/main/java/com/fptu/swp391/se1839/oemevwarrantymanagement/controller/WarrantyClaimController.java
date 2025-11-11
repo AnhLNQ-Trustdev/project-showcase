@@ -108,7 +108,7 @@ public class WarrantyClaimController {
         @GetMapping("/claims/{id}")
         public ResponseEntity<ApiResponse<ClaimDetailResponse>> getClaimDetail(
                         @PathVariable("id") long claimId,
-                        @AuthenticationPrincipal Jwt jwt) throws IOException {
+                        @AuthenticationPrincipal Jwt jwt) throws Exception {
                 Long userId = Long.parseLong(jwt.getClaim("userId").toString());
                 ClaimDetailResponse detail = this.warrantyClaimService.handleGetClaimDetail(claimId, userId);
                 var result = ApiResponse.<ClaimDetailResponse>builder()

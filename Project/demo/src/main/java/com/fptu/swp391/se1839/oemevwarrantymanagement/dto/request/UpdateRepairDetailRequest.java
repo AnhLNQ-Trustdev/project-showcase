@@ -12,6 +12,6 @@ import lombok.experimental.FieldDefaults;
 @AllArgsConstructor
 @Builder
 @FieldDefaults(level = AccessLevel.PRIVATE)
-public class ChangeStatusRequest {
-    String status;
+public class UpdateRepairDetailRequest {
+    String oldSerialNumber;
 }
