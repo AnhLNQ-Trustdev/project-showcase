@@ -44,23 +44,10 @@ public interface VehiclePartRepository extends JpaRepository<VehiclePart, String
   @Query("SELECT vp FROM VehiclePart vp WHERE vp.vehicle.vin = :vin AND vp.part.id = :partId AND vp.removeDate IS NULL")
   List<VehiclePart> findActiveByVehicleVinAndPartId(@Param("vin") String vin, @Param("partId") Long partId);
 
-  /**
-   * 🔹 Lấy danh sách các part đang gắn trên xe theo VIN và danh sách partId.
-   * Chỉ lấy các part chưa bị tháo (removalDate IS NULL).
-   */
-  @Query("""
-      SELECT vp
-      FROM VehiclePart vp
-      WHERE vp.vehicle.vin = :vin
-        AND vp.removeDate IS NULL
-      """)
-  List<VehiclePart> findActiveByVehicleVin(
-      @Param("vin") String vin);
-
-  @Query("SELECT vp FROM VehiclePart vp WHERE vp.part.id = :partId AND vp.vehicle.vin = :vin AND vp.removeDate IS NULL")
-  Optional<VehiclePart> findActivePart(@Param("partId") Long partId, @Param("vin") String vin);
-
-  @Query("SELECT vp FROM VehiclePart vp WHERE LOWER(TRIM(vp.oldSerialNumber)) = LOWER(TRIM(:serial)) OR LOWER(TRIM(vp.newSerialNumber)) = LOWER(TRIM(:serial))")
+  @Query("SELECT vp FROM VehiclePart vp WHERE vp.oldSerialNumber= :serial")
   Optional<VehiclePart> findBySerial(@Param("serial") String serialNumber);
+
+  @Query("SELECT vp FROM VehiclePart vp WHERE vp.vehicle.vin = :vin AND vp.part.id IN :partIds AND vp.removeDate IS NULL")
+  List<VehiclePart> findActiveByVehicleVinAndPartIds(@Param("vin") String vin, @Param("partIds") List<Long> partIds);
 
 }

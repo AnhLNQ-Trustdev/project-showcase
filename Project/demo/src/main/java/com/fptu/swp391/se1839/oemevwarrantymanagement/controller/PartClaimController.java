@@ -10,6 +10,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 import com.fptu.swp391.se1839.oemevwarrantymanagement.dto.request.ChangeStatusPartClaimRequest;
@@ -57,6 +58,21 @@ public class PartClaimController {
                 var result = ApiResponse.<String>builder()
                                 .status(HttpStatus.OK.toString())
                                 .message("Change status part claim successfully")
+                                .data(partClaim)
+                                .build();
+                return ResponseEntity.ok(result);
+        }
+
+        @PostMapping("/claims/{claimId}/parts/submit")
+        public ResponseEntity<ApiResponse<String>> addPartClaim(
+                        @PathVariable("claimId") long claimId,
+                        @RequestBody List<PartClaimRequest> requests,
+                        @AuthenticationPrincipal Jwt jwt) {
+                Long userId = Long.parseLong(jwt.getClaim("userId").toString());
+                String partClaim = this.partClaimService.handleSubmitPartClaims(claimId, userId, requests);
+                var result = ApiResponse.<String>builder()
+                                .status(HttpStatus.OK.toString())
+                                .message("Submit part claims successfully")
                                 .data(partClaim)
                                 .build();
                 return ResponseEntity.ok(result);

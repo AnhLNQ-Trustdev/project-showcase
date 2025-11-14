@@ -17,4 +17,5 @@ public interface PartClaimService {
 
     String handleUpdatePartQuantities(long claimId, List<PartClaimRequest> updates, long userId);
 
+    String handleSubmitPartClaims(long claimId, long userId, List<PartClaimRequest> requests);
 }

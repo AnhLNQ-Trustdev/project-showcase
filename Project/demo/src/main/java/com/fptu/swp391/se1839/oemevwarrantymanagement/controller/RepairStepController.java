@@ -8,10 +8,12 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+import com.fptu.swp391.se1839.oemevwarrantymanagement.dto.request.AttachSerialRequest;
 import com.fptu.swp391.se1839.oemevwarrantymanagement.dto.response.ApiResponse;
 import com.fptu.swp391.se1839.oemevwarrantymanagement.dto.response.ChangeStatusRepairStepResponse;
 import com.fptu.swp391.se1839.oemevwarrantymanagement.dto.response.GetRepairStepResponse;
@@ -73,5 +75,18 @@ public class RepairStepController {
                                         .build();
                         return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(resp);
                 }
+        }
+
+        @PutMapping("/{repairOrderId}/assembly")
+        public ResponseEntity<ApiResponse<String>> attachNewSerialNumbers(
+                        @PathVariable long repairOrderId,
+                        @RequestBody AttachSerialRequest request) {
+
+                repairStepService.attachNewSerialNumbers(repairOrderId, request);
+                return ResponseEntity.ok(
+                                ApiResponse.<String>builder()
+                                                .status("200 OK")
+                                                .message("Serial numbers attached successfully")
+                                                .build());
         }
 }

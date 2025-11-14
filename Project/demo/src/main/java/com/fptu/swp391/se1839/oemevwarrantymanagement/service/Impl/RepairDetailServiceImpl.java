@@ -25,10 +25,6 @@ public class RepairDetailServiceImpl implements RepairDetailService {
         final VehiclePartRepository vehiclePartRepository;
 
         RepairDetailResponse buildRepairDetailResponse(RepairDetail rd) {
-                long quantity = rd.getRepairOrder().getWarrantyClaim().getPartClaims().stream()
-                                .filter(pc -> pc.getPart().getId().equals(rd.getPart().getId()))
-                                .mapToLong(PartClaim::getQuantity)
-                                .sum();
 
                 List<VehiclePart> vehicleParts = vehiclePartRepository.findActiveByVehicleVinAndPartId(
                                 rd.getRepairOrder().getWarrantyClaim().getVehicle().getVin(),
@@ -48,7 +44,7 @@ public class RepairDetailServiceImpl implements RepairDetailService {
                                 .partName(rd.getPart().getName())
                                 .category(rd.getPart().getPartCategory())
                                 .oldSerialNumber(oldSerialNumber)
-                                .quantity(quantity)
+                                .quantity(1)
                                 .productYear(rd.getRepairOrder().getWarrantyClaim().getVehicle().getProductYear())
                                 .modelName(rd.getRepairOrder().getWarrantyClaim().getVehicle().getModel().getName())
                                 .vin(rd.getRepairOrder().getWarrantyClaim().getVehicle().getVin())

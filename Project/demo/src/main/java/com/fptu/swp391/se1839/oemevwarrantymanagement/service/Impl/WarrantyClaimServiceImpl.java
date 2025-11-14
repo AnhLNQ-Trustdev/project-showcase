@@ -476,15 +476,13 @@ public class WarrantyClaimServiceImpl implements WarrantyClaimService {
 
                 // Assign claim to all defective parts (if any)
                 if (request.getDefectivePartIds() != null && !request.getDefectivePartIds().isEmpty()) {
-                        List<VehiclePart> vehicleParts = vehiclePartRepository.findActiveByVehicleVin(request.getVin());
 
-                        for (VehiclePart vp : vehicleParts) {
-                                vp.setWarrantyClaim(warrantyClaim);
-                        }
+                        List<VehiclePart> vehicleParts = vehiclePartRepository.findActiveByVehicleVinAndPartIds(
+                                        request.getVin(), request.getDefectivePartIds());
 
+                        vehicleParts.forEach(vp -> vp.setWarrantyClaim(warrantyClaim));
                         vehiclePartRepository.saveAll(vehicleParts);
 
-                        // Create PartClaim for each selected part
                         Set<PartClaimRequest> partRequests = request.getDefectivePartIds().stream()
                                         .map(id -> PartClaimRequest.builder().id(id).build())
                                         .collect(Collectors.toSet());
@@ -711,30 +709,16 @@ public class WarrantyClaimServiceImpl implements WarrantyClaimService {
                                                         long recommendedQuantity = rm != null ? rm.getMinQuantity() : 0;
 
                                                         long remainingStock = part.getPartInventories().stream()
-                                                                        .filter(pi -> pi.getServiceCenter().getId()
-                                                                                        .equals(wc.getServiceCenter() != null
-                                                                                                        ? wc.getServiceCenter()
-                                                                                                                        .getId()
-                                                                                                        : -1L))
+                                                                        .filter(pi -> pi.getServiceCenter() != null
+                                                                                        && wc.getServiceCenter() != null
+                                                                                        && pi.getServiceCenter().getId()
+                                                                                                        .equals(wc.getServiceCenter()
+                                                                                                                        .getId()))
                                                                         .mapToLong(PartInventory::getQuantity)
                                                                         .sum();
 
                                                         builder.recommendedQuantity(recommendedQuantity)
                                                                         .remainingStock(remainingStock);
-                                                }
-
-                                                // 🔹 Nếu quantity > 0 → lấy serialNumber từ VehiclePart
-                                                if (quantity > 0) {
-                                                        VehiclePart vp = vehiclePartRepository
-                                                                        .findActivePart(
-                                                                                        part.getId(),
-                                                                                        wc.getVehicle().getVin())
-                                                                        .orElse(null);
-                                                        if (vp != null) {
-                                                                builder.serialNumber(vp.getNewSerialNumber() != null
-                                                                                ? vp.getNewSerialNumber()
-                                                                                : vp.getOldSerialNumber());
-                                                        }
                                                 }
 
                                                 return builder.build();

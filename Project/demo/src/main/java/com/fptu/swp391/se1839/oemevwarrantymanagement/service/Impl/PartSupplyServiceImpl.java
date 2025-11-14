@@ -152,8 +152,6 @@ public class PartSupplyServiceImpl implements PartSupplyService {
 
                 // Xử lý khi approve
                 if ("APPROVE".equalsIgnoreCase(request.getAction())) {
-                        ServiceCenter oemWarehouse = serviceCenterRepository.findById(1L)
-                                        .orElseThrow(() -> new IllegalArgumentException("OEM warehouse not found"));
 
                         for (PartApprovalDetailResquest d : request.getDetails()) {
                                 PartRequestDetail detail = partRequestDetailRepository.findById(d.getDetailId())
@@ -164,7 +162,7 @@ public class PartSupplyServiceImpl implements PartSupplyService {
 
                                 // Trừ kho hãng
                                 PartInventory oemInventory = partInventoryRepository
-                                                .findByPartAndServiceCenter(part, oemWarehouse)
+                                                .findByPartAndServiceCenter(part, null)
                                                 .orElseThrow(() -> new IllegalArgumentException(
                                                                 "Part " + part.getCode()
                                                                                 + " not found in OEM warehouse"));

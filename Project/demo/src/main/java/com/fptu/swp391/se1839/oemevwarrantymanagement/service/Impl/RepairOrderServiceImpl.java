@@ -322,13 +322,12 @@ public class RepairOrderServiceImpl implements RepairOrderService {
                 if (steps.isEmpty())
                         return 0;
 
-                long total = steps.size();
                 long completed = steps.stream()
                                 .filter(d -> d.getStatus() == RepairStep.StepStatus.COMPLETED
                                                 || d.getStatus() == RepairStep.StepStatus.CANCELLED)
                                 .count();
 
-                double progress = (completed * 100.0) / total;
+                double progress = (completed * 100.0) / 4; // chia cố định 4
 
                 return (int) Math.round(progress); // làm tròn gần nhất
         }
@@ -988,6 +987,7 @@ public class RepairOrderServiceImpl implements RepairOrderService {
                 repairOrderVerificationRepository.save(verification);
 
                 // Cập nhật repair order completed
+                ro.setSupervisorApproved(true);
                 ro.setStatus(RepairOrder.OrderStatus.COMPLETED);
                 repairOrderRepository.save(ro);
 

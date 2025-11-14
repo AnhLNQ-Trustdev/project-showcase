@@ -268,24 +268,28 @@ public class PartClaimServiceImpl implements PartClaimService {
                         repairStepRepository.save(inspectionStep);
                     }
 
-                    // Tạo RepairDetail cho các PartClaim APPROVED (nếu chưa tồn tại)
                     for (PartClaim pc : allPartClaims) {
                         if (pc.getStatus() == PartClaim.ClaimStatus.APPROVED) {
                             long quantity = pc.getQuantity();
                             for (long i = 0; i < quantity; i++) {
-                                boolean exists = repairDetailRepository.existsByRepairOrderIdAndPartId(
-                                        repairOrder.getId(), pc.getPart().getId());
-                                if (!exists) {
-                                    RepairDetail detail = RepairDetail.builder()
-                                            .part(pc.getPart())
-                                            .description(pc.getPart().getName())
-                                            .repairOrder(repairOrder)
-                                            .build();
-                                    repairDetailRepository.save(detail);
-                                }
+                                RepairDetail detail = RepairDetail.builder()
+                                        .part(pc.getPart())
+                                        .description(pc.getPart().getName() + (i + 1))
+                                        .repairOrder(repairOrder)
+                                        .build();
+                                repairDetailRepository.save(detail);
                             }
                         }
                     }
+                }
+            } else {
+                boolean allRejected = allPartClaims.stream()
+                        .allMatch(pc -> pc.getStatus() == PartClaim.ClaimStatus.REJECTED);
+
+                if (allRejected) {
+                    claim.setStatus(WarrantyClaim.ClaimStatus.REJECTED);
+                    warrantyClaimRepository.save(claim);
+                    eventPublisher.publishEvent(new EntityUpdatedEvent<>(this, claim));
                 }
             }
 
@@ -327,7 +331,6 @@ public class PartClaimServiceImpl implements PartClaimService {
                 title, RepairStep.StepStatus.COMPLETED);
 
         if (steps.isEmpty()) {
-            // Nếu chưa có dữ liệu thực tế, gán mặc định 0.5h
             return 0.5;
         }
 
@@ -340,7 +343,9 @@ public class PartClaimServiceImpl implements PartClaimService {
                 .filter(s -> s.getActualHours() != null)
                 .count();
 
-        return (count > 0) ? total / count : 0.5;
+        double value = (count > 0) ? total / count : 0.5;
+
+        return Math.round(value * 10.0) / 10.0; // làm tròn 1 số thập phân
     }
 
     @Transactional
@@ -413,4 +418,23 @@ public class PartClaimServiceImpl implements PartClaimService {
         return "Part quantities updated successfully.";
     }
 
+    public String handleSubmitPartClaims(long claimId, long userId, List<PartClaimRequest> requests) {
+        for (PartClaimRequest pc : requests) {
+            PartClaim partClaim = new PartClaim();
+            WarrantyClaim claim = warrantyClaimRepository.findById(claimId)
+                    .orElseThrow(() -> new NoSuchElementException("Warranty claim not found: " + claimId));
+            partClaim.setWarrantyClaim(claim);
+
+            Part part = partInventoryRepository.findById(pc.getId())
+                    .orElseThrow(() -> new NoSuchElementException("Part not found with ID: " + pc.getId()))
+                    .getPart();
+
+            partClaim.setPart(part);
+
+            partClaim.setQuantity(pc.getQuantity());
+
+            partClaimRepository.save(partClaim);
+        }
+        return "Part claims submitted successfully.";
+    }
 }

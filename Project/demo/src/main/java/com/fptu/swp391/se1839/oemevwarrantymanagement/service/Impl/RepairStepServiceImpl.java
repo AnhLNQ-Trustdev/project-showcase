@@ -14,6 +14,8 @@ import java.util.stream.Collectors;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 
+import com.fptu.swp391.se1839.oemevwarrantymanagement.dto.request.AttachSerialRequest;
+import com.fptu.swp391.se1839.oemevwarrantymanagement.dto.request.SerialDetailRequest;
 import com.fptu.swp391.se1839.oemevwarrantymanagement.dto.response.ChangeStatusRepairStepResponse;
 import com.fptu.swp391.se1839.oemevwarrantymanagement.dto.response.GetRepairStepResponse;
 import com.fptu.swp391.se1839.oemevwarrantymanagement.entity.Part;
@@ -97,7 +99,9 @@ public class RepairStepServiceImpl implements RepairStepService {
                     responses.add(GetRepairStepResponse.builder()
                             .stepId(step.getId())
                             .title("Step " + stepNumber + ": " + step.getTitle())
-                            .estimatedHour(step.getEstimatedHours() != null ? step.getEstimatedHours() : 0.0)
+                            .estimatedHour(step.getEstimatedHours() != null
+                                    ? Math.round(step.getEstimatedHours() * 100.0) / 100.0
+                                    : 0.0)
                             .status(step.getStatus().name())
                             .nextStatuses(getNextStepStatuses(step))
                             .build());
@@ -310,5 +314,71 @@ public class RepairStepServiceImpl implements RepairStepService {
             case "Repair Completion" -> 0.2;
             default -> 0.3;
         };
+    }
+
+    @Transactional
+    public void attachNewSerialNumbers(long repairOrderId, AttachSerialRequest request) {
+        RepairOrder order = repairOrderReposity.findById(repairOrderId)
+                .orElseThrow(() -> new NoSuchElementException("Repair order not found"));
+
+        LocalDateTime now = LocalDateTime.now();
+
+        for (SerialDetailRequest item : request.getDetails()) {
+            RepairDetail rd = repairDetailRepository.findById(item.getRepairDetailId())
+                    .orElseThrow(
+                            () -> new NoSuchElementException("Repair detail not found: " + item.getRepairDetailId()));
+
+            VehiclePart oldVP = rd.getVehiclePart();
+            if (oldVP == null)
+                continue;
+
+            // 1️⃣ Gắn số seri mới cho dòng cũ
+            oldVP.setNewSerialNumber(item.getBarcode());
+            oldVP.setRemoveDate(now.toLocalDate());
+            vehiclePartRepository.save(oldVP);
+
+            // 2️⃣ Tạo dòng VehiclePart mới
+            Vehicle vehicle = oldVP.getVehicle();
+            Part part = oldVP.getPart();
+
+            // ⚠️ Lấy serial mới chính là "newSerialNumber" của bản cũ
+            String newSerial = oldVP.getNewSerialNumber();
+
+            VehiclePart newVP = VehiclePart.builder()
+                    .oldSerialNumber(newSerial) // ID bắt buộc có – đây là serial mới
+                    .vehicle(vehicle)
+                    .part(part)
+                    .installationDate(now.toLocalDate())
+                    .build();
+
+            vehiclePartRepository.saveAndFlush(newVP); // đảm bảo Hibernate có ID ngay
+
+            // Cập nhật RepairDetail trỏ sang dòng mới
+            rd.setStatus(RepairDetail.DetailStatus.REPLACED);
+            repairDetailRepository.save(rd);
+
+            // Cập nhật tồn kho
+            PartInventory inventory = partInventoryRepository
+                    .findByPartIdAndServiceCenterId(part.getId(), order.getWarrantyClaim().getServiceCenter().getId())
+                    .orElseThrow(() -> new RuntimeException("Inventory not found for part ID " + part.getId()));
+
+            long totalQty = order.getWarrantyClaim().getPartClaims().stream()
+                    .filter(pc -> pc.getPart().getId().equals(part.getId()))
+                    .mapToLong(pc -> pc.getQuantity())
+                    .sum();
+
+            long newQuantity = inventory.getQuantity() - 1;
+            if (newQuantity < 0) {
+                throw new IllegalStateException("Not enough inventory for part ID: " + part.getId());
+            }
+            inventory.setQuantity(newQuantity);
+            partInventoryRepository.save(inventory);
+
+            if (newQuantity < 0)
+                throw new IllegalStateException("Not enough inventory for part ID: " + part.getId());
+
+            inventory.setQuantity(newQuantity);
+            partInventoryRepository.save(inventory);
+        }
     }
 }

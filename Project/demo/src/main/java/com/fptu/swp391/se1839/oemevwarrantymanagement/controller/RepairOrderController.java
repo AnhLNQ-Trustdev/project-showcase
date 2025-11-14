@@ -119,8 +119,8 @@ public class RepairOrderController {
                                 userId,
                                 attachments);
                 var result = ApiResponse.<RepairOrderVerificationResponse>builder()
-                                .status(HttpStatus.OK.toString())
-                                .message("Verufy repair order successfully")
+                                .status(HttpStatus.CREATED.toString())
+                                .message("Verify repair order successfully")
                                 .data(response)
                                 .build();
                 return ResponseEntity.ok(result);
