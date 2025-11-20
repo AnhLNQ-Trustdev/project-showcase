@@ -19,6 +19,16 @@
             "projectName": "SWP391_SU25_SE1839_BE",
             "args": "",
             "envFile": "${workspaceFolder}/.env"
+        },
+        {
+            "type": "java",
+            "name": "Spring Boot-PasswordHashTest<demo>",
+            "request": "launch",
+            "cwd": "${workspaceFolder}",
+            "mainClass": "com.fptu.swp391.se1839.oemevwarrantymanagement.config.PasswordHashTest",
+            "projectName": "demo",
+            "args": "",
+            "envFile": "${workspaceFolder}/.env"
         }
     ]
 }

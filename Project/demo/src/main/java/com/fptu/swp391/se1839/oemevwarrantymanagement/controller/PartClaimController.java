@@ -16,6 +16,7 @@ import org.springframework.web.bind.annotation.RestController;
 import com.fptu.swp391.se1839.oemevwarrantymanagement.dto.request.ChangeStatusPartClaimRequest;
 import com.fptu.swp391.se1839.oemevwarrantymanagement.dto.request.PartClaimRequest;
 import com.fptu.swp391.se1839.oemevwarrantymanagement.dto.response.ApiResponse;
+import com.fptu.swp391.se1839.oemevwarrantymanagement.dto.response.ChangeStatusPartClaimResponse;
 import com.fptu.swp391.se1839.oemevwarrantymanagement.service.PartClaimService;
 
 import lombok.AccessLevel;
@@ -49,13 +50,14 @@ public class PartClaimController {
         }
 
         @PutMapping("/claimId/part-claims/{partClaimId}/status")
-        public ResponseEntity<ApiResponse<String>> changeStatusPartClaim(
+        public ResponseEntity<ApiResponse<ChangeStatusPartClaimResponse>> changeStatusPartClaim(
                         @RequestBody ChangeStatusPartClaimRequest request,
                         @PathVariable("partClaimId") long partClaimId, @AuthenticationPrincipal Jwt jwt) {
                 Long userId = Long.parseLong(jwt.getClaim("userId").toString());
-                String partClaim = this.partClaimService.handleChangeStatusPartClaim(request, partClaimId,
+                ChangeStatusPartClaimResponse partClaim = this.partClaimService.handleChangeStatusPartClaim(request,
+                                partClaimId,
                                 userId);
-                var result = ApiResponse.<String>builder()
+                var result = ApiResponse.<ChangeStatusPartClaimResponse>builder()
                                 .status(HttpStatus.OK.toString())
                                 .message("Change status part claim successfully")
                                 .data(partClaim)

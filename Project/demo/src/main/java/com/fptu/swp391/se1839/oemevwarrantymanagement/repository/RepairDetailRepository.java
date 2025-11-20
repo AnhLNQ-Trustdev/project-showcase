@@ -38,4 +38,7 @@ public interface RepairDetailRepository extends JpaRepository<RepairDetail, Long
     List<RepairDetail> findByRepairOrderIdAndPartId(Long repairOrderId, Long partId);
 
     boolean existsByRepairOrderIdAndPartId(Long repairOrderId, Long partId);
+
+    long countByRepairOrderIdAndPartId(Long repairOrderId, Long partId);
+
 }

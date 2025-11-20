@@ -13,6 +13,7 @@ import org.springframework.stereotype.Service;
 
 import com.fptu.swp391.se1839.oemevwarrantymanagement.dto.request.ChangeStatusPartClaimRequest;
 import com.fptu.swp391.se1839.oemevwarrantymanagement.dto.request.PartClaimRequest;
+import com.fptu.swp391.se1839.oemevwarrantymanagement.dto.response.ChangeStatusPartClaimResponse;
 import com.fptu.swp391.se1839.oemevwarrantymanagement.dto.response.ClaimsByComponentResponse;
 import com.fptu.swp391.se1839.oemevwarrantymanagement.dto.response.GetPartClaimResponse;
 import com.fptu.swp391.se1839.oemevwarrantymanagement.dto.response.claimsByCategoryResponse;
@@ -189,17 +190,22 @@ public class PartClaimServiceImpl implements PartClaimService {
     }
 
     @Transactional
-    public String handleChangeStatusPartClaim(ChangeStatusPartClaimRequest request, long partClaimId,
+    public ChangeStatusPartClaimResponse handleChangeStatusPartClaim(ChangeStatusPartClaimRequest request,
+            long partClaimId,
             long userId) {
         User user = userRepository.findById(userId)
                 .orElseThrow(() -> new NoSuchElementException("User not found"));
         if (user.getRole() != User.Role.EVM_STAFF) {
-            return "❌ Access denied: only EVM_STAFF can change part claim status.";
+            return ChangeStatusPartClaimResponse.builder()
+                    .message("❌ Access denied: only EVM_STAFF can change part claim status.")
+                    .build();
         }
 
         try {
             if (request == null || request.getStatus() == null) {
-                return "Invalid request: status is missing.";
+                return ChangeStatusPartClaimResponse.builder()
+                        .message("Invalid request: status is missing.")
+                        .build();
             }
 
             // 1️⃣ Find PartClaim
@@ -270,11 +276,17 @@ public class PartClaimServiceImpl implements PartClaimService {
 
                     for (PartClaim pc : allPartClaims) {
                         if (pc.getStatus() == PartClaim.ClaimStatus.APPROVED) {
-                            long quantity = pc.getQuantity();
-                            for (long i = 0; i < quantity; i++) {
+
+                            // Đếm số RepairDetail đã tồn tại cho part này trong repairOrder
+                            long existingDetails = repairDetailRepository.countByRepairOrderIdAndPartId(
+                                    repairOrder.getId(), pc.getPart().getId());
+
+                            long quantityToCreate = pc.getQuantity() - existingDetails;
+
+                            for (long i = 1; i <= quantityToCreate; i++) {
                                 RepairDetail detail = RepairDetail.builder()
                                         .part(pc.getPart())
-                                        .description(pc.getPart().getName() + (i + 1))
+                                        .description(pc.getPart().getName() + "-" + (existingDetails + i))
                                         .repairOrder(repairOrder)
                                         .build();
                                 repairDetailRepository.save(detail);
@@ -308,21 +320,26 @@ public class PartClaimServiceImpl implements PartClaimService {
             WarrantyPolicy warranty = activePolicy != null ? activePolicy.getWarrantyPolicy() : null;
 
             // ✅ Return result
-            return String.format(
-                    "✅ Part claim status updated successfully!\n" +
-                            "Part: %s\n" +
-                            "New Status: %s\n" +
-                            "Warranty Policy: %s\n" +
-                            "Claim ID: %d\n" +
-                            "PartClaim ID: %d",
-                    part.getName(),
-                    partClaim.getStatus().name(),
-                    warranty != null ? warranty.getName() : "No active warranty policy found",
-                    claim.getId(),
-                    partClaimId);
+            return ChangeStatusPartClaimResponse.builder()
+                    .message(String.format(
+                            "✅ Part claim status updated successfully!\n" +
+                                    "Part: %s\n" +
+                                    "New Status: %s\n" +
+                                    "Warranty Policy: %s\n" +
+                                    "Claim ID: %d\n" +
+                                    "PartClaim ID: %d",
+                            part.getName(),
+                            partClaim.getStatus().name(),
+                            warranty != null ? warranty.getName() : "No active warranty policy found",
+                            claim.getId(),
+                            partClaimId))
+                    .repairOrderId(repairOrder != null ? repairOrder.getId() : null)
+                    .build();
 
         } catch (Exception e) {
-            return "❌ Failed to update part claim status: " + e.getMessage();
+            return ChangeStatusPartClaimResponse.builder()
+                    .message("❌ Failed to update part claim status: " + e.getMessage())
+                    .build();
         }
     }
 

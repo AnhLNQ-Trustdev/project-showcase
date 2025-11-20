@@ -50,4 +50,6 @@ public interface VehiclePartRepository extends JpaRepository<VehiclePart, String
   @Query("SELECT vp FROM VehiclePart vp WHERE vp.vehicle.vin = :vin AND vp.part.id IN :partIds AND vp.removeDate IS NULL")
   List<VehiclePart> findActiveByVehicleVinAndPartIds(@Param("vin") String vin, @Param("partIds") List<Long> partIds);
 
+  VehiclePart findByOldSerialNumber(String serialNumber);
+
 }

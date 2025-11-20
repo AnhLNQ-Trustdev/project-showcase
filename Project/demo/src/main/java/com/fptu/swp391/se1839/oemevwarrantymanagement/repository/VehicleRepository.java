@@ -40,4 +40,6 @@ public interface VehicleRepository extends JpaRepository<Vehicle, String> {
                         """)
         List<Vehicle> findAllByCustomerIdWithCampaigns(@Param("customerId") Long customerId);
 
+        @Query("SELECT v.vin FROM Vehicle v WHERE v.licensePlate = :licensePlate")
+        String findVinByLicensePlate(@Param("licensePlate") String licensePlate);
 }

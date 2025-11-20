@@ -459,9 +459,12 @@ public class WarrantyClaimServiceImpl implements WarrantyClaimService {
                         assignCampaign(warrantyClaim, request.getVin());
                 }
 
-                // Check if vehicle already has an active claim (not COMPLETED)
-                List<WarrantyClaim> activeClaims = warrantyClaimRepository.findByVehicleVinAndStatusNot(
-                                request.getVin(), WarrantyClaim.ClaimStatus.COMPLETED);
+                List<WarrantyClaim.ClaimStatus> excludedStatuses = Arrays.asList(
+                                WarrantyClaim.ClaimStatus.COMPLETED,
+                                WarrantyClaim.ClaimStatus.REJECTED);
+
+                List<WarrantyClaim> activeClaims = warrantyClaimRepository
+                                .findByVehicleVinAndStatusNotIn(request.getVin(), excludedStatuses);
 
                 if (!activeClaims.isEmpty()) {
                         WarrantyClaim existing = activeClaims.get(0);
