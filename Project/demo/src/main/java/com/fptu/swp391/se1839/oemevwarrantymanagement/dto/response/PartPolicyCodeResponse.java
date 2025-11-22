@@ -16,6 +16,6 @@ import lombok.experimental.FieldDefaults;
 @Builder
 @FieldDefaults(level = AccessLevel.PRIVATE)
 public class PartPolicyCodeResponse {
-    Map<String, String> partMap;
-    Map<String, String> policyMap;
+    private Map<String, String> policyMap;
+    private Map<String, PartCategoryGroupResponse> categories;
 }

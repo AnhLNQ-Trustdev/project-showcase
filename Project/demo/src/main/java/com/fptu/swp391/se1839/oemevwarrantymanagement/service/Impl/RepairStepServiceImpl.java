@@ -79,11 +79,6 @@ public class RepairStepServiceImpl implements RepairStepService {
                     .toList();
 
             int stepNumber = 1;
-
-            // Sequential visibility rule:
-            // - Always show steps that are COMPLETED
-            // - Also show the first non-COMPLETED step (the current step)
-            // - Hide any steps after the first non-completed step
             boolean shownFirstNonCompleted = false;
 
             for (RepairStep step : steps) {
@@ -100,11 +95,9 @@ public class RepairStepServiceImpl implements RepairStepService {
                     stepNumber++;
 
                     if (step.getStatus() != RepairStep.StepStatus.COMPLETED) {
-                        // this is the first non-completed step; stop after showing it
                         shownFirstNonCompleted = true;
                     }
                 } else {
-                    // already shown the first non-completed step -> do not reveal further steps
                     break;
                 }
             }
